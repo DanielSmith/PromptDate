@@ -1,9 +1,7 @@
 # PromptDate
 
-Spawn interactive TUI forms from Claude Code (or any non-TTY environment), collect user input, and return structured results.
+Spawn interactive TUI forms from Claude Code, collect user input, and return structured results.
 
-> **prompt** (v): to cause or bring about
-> **date** (n): information, especially data for computing
 
 ## The Problem
 

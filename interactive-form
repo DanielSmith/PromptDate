@@ -1,0 +1,125 @@
+#!/bin/bash
+#
+# interactive-form - Spawn a form in iTerm2 and return results
+#
+# Usage: interactive-form [field1] [field2] [field3] ...
+# Example: interactive-form "Name" "Email" "Message"
+#
+# If no fields provided, uses defaults: Name, Email, Message
+#
+
+OUTPUT_FILE="/tmp/interactive-form-$$.json"
+
+# Build fields array from arguments (or use defaults)
+if [ $# -eq 0 ]; then
+    set -- "Name" "Email" "Message"
+fi
+
+# Create the runner script
+RUNNER=$(mktemp)
+cat > "$RUNNER" << 'RUNNER_SCRIPT'
+#!/bin/bash
+OUTPUT_FILE="$1"
+shift
+FIELDS=("$@")
+
+# Use dialog if available
+if command -v dialog &> /dev/null; then
+    TEMP=$(mktemp)
+
+    # Build dialog form dynamically
+    FORM_ARGS=()
+    ROW=1
+    for field in "${FIELDS[@]}"; do
+        FORM_ARGS+=("$field:" $ROW 1 "" $ROW 15 30 100)
+        ROW=$((ROW + 1))
+    done
+
+    dialog --title "Interactive Form" \
+        --form "Please fill out:" $((ROW + 6)) 50 $ROW \
+        "${FORM_ARGS[@]}" 2>"$TEMP"
+
+    EXIT_CODE=$?
+
+    if [ $EXIT_CODE -eq 0 ]; then
+        # Build JSON using jq for proper escaping
+        JSON='{"status":"submitted","data":{}}'
+        ROW=1
+        for field in "${FIELDS[@]}"; do
+            KEY=$(echo "$field" | tr '[:upper:]' '[:lower:]' | tr ' ' '_')
+            VALUE=$(sed -n "${ROW}p" "$TEMP" | tr -d '\n\r')
+            JSON=$(echo "$JSON" | jq --arg k "$KEY" --arg v "$VALUE" '.data[$k] = $v')
+            ROW=$((ROW + 1))
+        done
+        echo "$JSON" | jq '.' > "$OUTPUT_FILE"
+    else
+        echo '{"status": "cancelled", "data": null}' > "$OUTPUT_FILE"
+    fi
+
+    rm -f "$TEMP"
+else
+    # Fallback to simple read prompts
+    clear
+    echo ""
+    echo "╔═══════════════════════════════════════════╗"
+    echo "║         Interactive Form                  ║"
+    echo "╚═══════════════════════════════════════════╝"
+    echo ""
+
+    JSON='{"status":"submitted","data":{}}'
+    for field in "${FIELDS[@]}"; do
+        printf "  %s: " "$field"
+        read -r VALUE
+        KEY=$(echo "$field" | tr '[:upper:]' '[:lower:]' | tr ' ' '_')
+        JSON=$(echo "$JSON" | jq --arg k "$KEY" --arg v "$VALUE" '.data[$k] = $v')
+    done
+
+    echo "$JSON" | jq '.' > "$OUTPUT_FILE"
+
+    echo ""
+    echo "───────────────────────────────────────────"
+    echo "  Submitted!"
+    echo "───────────────────────────────────────────"
+    sleep 0.5
+fi
+
+echo "done" > "${OUTPUT_FILE}.done"
+RUNNER_SCRIPT
+
+chmod +x "$RUNNER"
+
+# Clean up old files
+rm -f "$OUTPUT_FILE" "${OUTPUT_FILE}.done"
+
+# Pass fields as separate arguments (properly quoted)
+FIELD_ARGS=""
+for field in "$@"; do
+    escaped=$(printf '%s' "$field" | sed "s/'/'\\\\''/g")
+    FIELD_ARGS="$FIELD_ARGS '$escaped'"
+done
+
+# Escape paths for AppleScript
+escaped_runner=$(printf '%s' "$RUNNER" | sed "s/'/'\\\\''/g")
+escaped_output=$(printf '%s' "$OUTPUT_FILE" | sed "s/'/'\\\\''/g")
+
+# Spawn iTerm2 window
+osascript <<EOF
+tell application "iTerm2"
+    create window with default profile
+    tell current session of current window
+        set name to "📝 Form"
+        write text "'$escaped_runner' '$escaped_output' $FIELD_ARGS"
+    end tell
+end tell
+EOF
+
+# Wait for result
+while [ ! -f "${OUTPUT_FILE}.done" ]; do
+    sleep 0.2
+done
+
+# Output result
+cat "$OUTPUT_FILE"
+
+# Cleanup
+rm -f "$RUNNER" "${OUTPUT_FILE}.done" "$OUTPUT_FILE"

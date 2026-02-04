@@ -1,0 +1,19 @@
+# Temp files
+*.tmp
+*.log
+
+# Claude Code local settings
+.claude/
+
+# OS
+.DS_Store
+
+# Output files
+/tmp/
+*.done
+
+# Python
+__pycache__/
+*.pyc
+.venv/
+venv/
